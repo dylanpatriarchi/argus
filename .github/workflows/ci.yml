@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: "2.2.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Type-check every module
+        run: nimble lint
+
+      - name: Run the unit suite
+        run: nimble test
+
+      - name: Build the binary
+        run: nimble build -y
+
+      - name: Smoke-test the CLI
+        run: |
+          ./argus version
+          ./argus demo
+          ./argus check-trace tests/data/sample_trace.jsonl
