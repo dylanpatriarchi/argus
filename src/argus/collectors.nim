@@ -6,6 +6,6 @@
 ## normalized `Event`.
 
 import ./collector
-import ./collectors/[procfs, process, filewatch]
+import ./collectors/[procfs, process, filewatch, procnet, network]
 
-export collector, procfs, process, filewatch
+export collector, procfs, process, filewatch, procnet, network
