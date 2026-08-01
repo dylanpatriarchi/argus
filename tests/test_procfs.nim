@@ -179,10 +179,25 @@ suite "reading a process from a tree":
     # Processes exit between listing and reading. Constantly.
     check readProcess(root, 9999).isNone
 
-  test "argv[0] stands in when exe is unreadable":
+  test "argv[0] stands in when exe is unreadable, and is marked as such":
     # /proc/<pid>/exe needs privilege for other users' processes.
     writeProc(root, 100, "sshd", 1, @["/usr/sbin/sshd", "-D"], 0)
-    check readProcess(root, 100).get.exe == "/usr/sbin/sshd"
+    let snap = readProcess(root, 100).get
+    check snap.exe == "/usr/sbin/sshd"
+    check not snap.exeFromLink
+
+  test "a readable exe symlink is marked as trustworthy":
+    # Regression: the provenance of `exe` used to be inferred afterwards by
+    # comparing it to cmdline[0]. Those are equal whenever a program is
+    # invoked by absolute path — as below — so a genuinely kernel-sourced path
+    # was flagged attacker-controlled, silently suppressing every rule that
+    # excludes argv[0]-derived paths. A Linux demo run caught it; this pins it.
+    writeProc(root, 101, "sleep", 1, @["/tmp/staged-sleep", "2"], 0)
+    createSymlink("/tmp/staged-sleep", root / "101" / "exe")
+    let snap = readProcess(root, 101).get
+    check snap.exe == "/tmp/staged-sleep"
+    check snap.exe == snap.cmdline[0] # identical, and yet trustworthy
+    check snap.exeFromLink
 
   test "a kernel thread with no cmdline still reads":
     writeProc(root, 2, "kthreadd", 0, @[], 0)

@@ -232,6 +232,17 @@ suite "diffing two snapshots":
                                 table(snap(50, 1, "/usr/bin/bash")), "h", stamp)
     check events[0].raw["exe_source"] == "argv0"
 
+  test "an exe read from the kernel symlink is NOT flagged, even if it equals argv[0]":
+    # The two are identical whenever a program is invoked by absolute path.
+    # Flagging that case suppressed every rule written to exclude
+    # argv[0]-derived paths — silently, which is the worst way to fail.
+    var s = snap(50, 1, "/tmp/staged-sleep")
+    s.exeFromLink = true
+    let events = snapshotEvents(initOrderedTable[int, ProcSnapshot](),
+                                table(s), "h", stamp)
+    check events[0].actor.exe == events[0].actor.cmdline[0]
+    check not events[0].raw.hasKey("exe_source")
+
 suite "polling a tree":
 
   setup:
