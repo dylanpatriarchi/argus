@@ -1,0 +1,125 @@
+# Rule fixture for the correlation replay tests. Written against
+# tests/data/correlation_trace.jsonl, which is SYNTHETIC — nothing in either
+# file was collected from a real host.
+#
+# Rule order is load order, and load order is alert order, so the ids below are
+# also the order in which several rules firing on one event will report.
+
+rules:
+  # --- 1: the canonical two-step chain, joined on the process ---------------
+  - id: CORR-SHELL-EGRESS
+    name: Web-server shell followed by outbound connection
+    type: correlation
+    severity: critical
+    description: >
+      A web server spawned a shell and that same process then connected
+      outbound to an unusual port. Either half alone is weak evidence; the
+      sequence, from one pid inside a minute, is the shape of a web shell being
+      driven from outside.
+    attack:
+      tactic: command-and-control
+      technique: T1071.001
+    window: 60s
+    join: [actor.pid]
+    sequence:
+      - id: shell
+        when: { action: process_start }
+        match:
+          all:
+            - { field: actor.exe, op: basename_in, values: [sh, bash, dash, zsh] }
+            - { field: actor.parentExe, op: basename_in, values: [nginx, httpd, php-fpm] }
+      - id: egress
+        when: { action: net_connect }
+        match: { field: target.remotePort, op: not_in, values: [80, 443, 53] }
+
+  # --- 2: three steps, to prove the chain is a sequence and not a pair ------
+  - id: CORR-STAGE-EXFIL
+    name: Shell staged a file in /tmp and then connected out
+    type: correlation
+    severity: high
+    description: >
+      Collection followed by egress from one process. The middle step is what
+      separates this from an idle shell that happened to resolve a hostname.
+    attack:
+      tactic: exfiltration
+      technique: T1041
+    window: 120s
+    join: [actor.pid]
+    sequence:
+      - id: shell
+        when: { action: process_start }
+        match: { field: actor.exe, op: basename_in, values: [sh, bash, dash, zsh] }
+      - id: stage
+        when: { action: file_create }
+        match: { field: target.path, op: path_under, values: ["/tmp"] }
+      - id: egress
+        when: { action: net_connect }
+        match: { field: target.remotePort, op: not_in, values: [80, 443, 53] }
+
+  # --- 3: joined on a field the interesting events do not carry -------------
+  - id: CORR-ANON-CLEANUP
+    name: Binary run from /tmp and then deleted, by one user
+    type: correlation
+    severity: medium
+    description: >
+      Classic drop-run-delete. Joined on the account rather than the pid,
+      because the deletion is often done by a different process. Deliberately
+      silent when the collector could not resolve the account: an unattributed
+      event must not be allowed to join an attributed one.
+    attack:
+      tactic: defense-evasion
+      technique: T1070.004
+    window: 45s
+    join: [actor.user]
+    sequence:
+      - id: run
+        when: { action: process_start }
+        match: { field: actor.exe, op: path_under, values: ["/tmp"] }
+      - id: cleanup
+        when: { action: file_delete }
+        match: { field: target.path, op: path_under, values: ["/tmp"] }
+
+  # --- 4: no join at all — every event is joinable --------------------------
+  - id: CORR-LISTEN-CONNECT
+    name: Service began listening and something then connected out
+    type: correlation
+    severity: low
+    description: >
+      A deliberately blunt rule with no join, kept here to document what that
+      means: any listen followed by any outbound connection within the window
+      correlates, whether or not the same process did both. Useful as a shape
+      demonstration, far too broad to ship.
+    attack:
+      tactic: command-and-control
+      technique: T1571
+    window: 30s
+    sequence:
+      - { id: listen, when: { action: net_listen } }
+      - { id: connect, when: { action: net_connect } }
+
+  # --- 5: would fire, but is switched off -----------------------------------
+  - id: CORR-DISABLED
+    name: A correlation rule that would fire but is disabled
+    type: correlation
+    severity: critical
+    enabled: false
+    window: 60s
+    join: [actor.pid]
+    sequence:
+      - { id: shell, when: { action: process_start } }
+      - { id: egress, when: { action: net_connect } }
+
+  # --- 6: a single-event rule, to prove the two kinds coexist ---------------
+  - id: CORR-SHELL-EXIT
+    name: An interactive shell exited
+    severity: info
+    description: A single-event rule sharing a pack with correlation rules.
+    attack:
+      tactic: execution
+      technique: T1059.004
+    when:
+      action: process_exit
+    match:
+      field: actor.exe
+      op: basename_in
+      values: [sh, bash, dash, zsh]
