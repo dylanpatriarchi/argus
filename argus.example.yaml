@@ -1,0 +1,71 @@
+# Argus — example configuration.
+#
+# Copy to argus.yaml and edit. Every setting below is shown at its default, so
+# an empty file behaves identically to this one; delete anything you do not
+# want to override.
+#
+# EDUCATIONAL PROJECT. Argus is read-only and is not a production security
+# control. See README.md.
+
+# Rule file or directory. A directory loads every .yaml/.yml in it, sorted.
+rules: rules
+
+# Reported host name. Leave empty to detect it.
+host: ""
+
+bus:
+  # Events queued between collection and detection. Past this ceiling the
+  # oldest are kept and new ones are dropped — and counted. Raise it if
+  # `argus run` reports drops on a busy host.
+  capacity: 8192
+
+collectors:
+  process:
+    enabled: true
+    proc_root: /proc
+    # Processes shorter-lived than this are never seen. Lower is more
+    # thorough and more expensive; this is the honest trade of polling.
+    interval: 750ms
+    # Emit a process_start for everything already running at startup. Off by
+    # default: it buries real activity under a snapshot of the steady state.
+    emit_initial: false
+
+  file:
+    enabled: true
+    # Watched paths, not the whole filesystem. Short and explicit is both
+    # cheaper and less of a privacy problem than watching everything and
+    # filtering afterwards. Add your web root if you have one.
+    paths:
+      - /etc/cron.d
+      - /etc/systemd/system
+      - /tmp
+      - /dev/shm
+    recursive: false
+    interval: 2s
+    # Guard against a huge tree. A scan that hits this stops and says so in
+    # the event's raw metadata rather than hanging.
+    max_entries: 20000
+
+  network:
+    enabled: true
+    proc_root: /proc
+    net_root: /proc/net
+    interval: 2s
+
+sinks:
+  console:
+    enabled: true
+    # info | low | medium | high | critical
+    min_severity: low
+    # Ignored when output is not a terminal, and when NO_COLOR is set.
+    color: true
+    max_events: 5
+
+  json:
+    # One JSON object per line — what a SIEM would ingest.
+    enabled: false
+    # Empty means stdout. Set a path — e.g. alerts.jsonl — to write a file
+    # a log shipper can tail.
+    path: ""
+    min_severity: info
+    append: true

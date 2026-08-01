@@ -347,15 +347,16 @@ a new subclass and nothing else changes.
 
 | # | Milestone | Deliverable | Done when |
 |---|-----------|-------------|-----------|
-| **1** | **Foundations** | nimble scaffold, `Event`/`Alert` types, JSON round-trip, console + JSON + memory sinks, unit tests | `nimble test` green; an alert can be built by hand and printed both ways |
-| **2** | **Rule engine v1** | YAML loading, all field operators, boolean composition, ATT&CK on every alert, trace-replay harness | recorded traces replay deterministically and fire the expected rule ids |
-| **3** | **Process collector** | Linux netlink proc connector + `/proc` polling fallback, normalized into the pipeline | live `process_start`/`process_exit` events reach the engine |
-| **4** | **File collector** | inotify watches on configured paths, create/modify/delete/rename | touching a watched path produces a normalized file event |
-| **5** | **Network collector** | connection table via `/proc/net/*`, pid correlation via `/proc/*/fd` | an outbound connection is attributed to the process that made it |
-| **6** | **Correlation** | windowed, join-keyed partial-match state + two shipped correlation rules | the shell-then-egress chain fires in a replay test |
-| **7** | **Product** | CLI, config file, starter rule pack, README, safe demo script | `argus run` on a clean machine detects the demo's benign action |
+| ✅ **1** | **Foundations** | nimble scaffold, `Event`/`Alert` types, JSON round-trip, console + JSON + memory sinks, unit tests | `nimble test` green; an alert can be built by hand and printed both ways |
+| ✅ **2** | **Rule engine v1** | YAML loading, all field operators, boolean composition, ATT&CK on every alert, trace-replay harness | recorded traces replay deterministically and fire the expected rule ids |
+| ✅ **3** | **Process collector** | `/proc` polling (netlink left as future work), normalized into the pipeline | live `process_start`/`process_exit` events reach the engine |
+| ✅ **4** | **File collector** | inotify watches on configured paths, create/modify/delete/rename | touching a watched path produces a normalized file event |
+| ✅ **5** | **Network collector** | connection table via `/proc/net/*`, pid correlation via `/proc/*/fd` | an outbound connection is attributed to the process that made it |
+| ✅ **6** | **Correlation** | windowed, join-keyed partial-match state + two shipped correlation rules | the shell-then-egress chain fires in a replay test |
+| ✅ **7** | **Product** | CLI, config file, starter rule pack, README, safe demo script | `argus run` on a clean machine detects the demo's benign action |
 
-Each milestone lands as its own reviewed pull request, runnable and tested.
+Each milestone landed as its own reviewed pull request, runnable and tested.
+All seven are complete.
 
 ### Explicitly future (not being built now)
 
