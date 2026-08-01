@@ -1,0 +1,26 @@
+# Argus sample event trace — SYNTHETIC. Nothing here was collected from a real
+# host; it was hand-written to exercise the model and, from milestone 2 onward,
+# to drive replay tests deterministically without any live host activity.
+#
+# The story it tells: a Linux web server behaves normally, then an nginx worker
+# spawns an interactive shell that writes a cron entry and connects outbound —
+# the textbook shape of post-exploitation activity.
+#
+# One JSON object per line. Blank lines and '#' comments are ignored.
+
+{"id":"trace-0001","timestamp":"2026-08-01T10:14:02.100Z","host":"web-01","category":"process","action":"process_start","actor":{"pid":1240,"ppid":1,"exe":"/usr/sbin/nginx","cmdline":["nginx","-g","daemon off;"],"uid":0,"user":"root","parentExe":"/sbin/init"},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"trace-0002","timestamp":"2026-08-01T10:14:02.180Z","host":"web-01","category":"network","action":"net_listen","actor":{"pid":1240,"ppid":1,"exe":"/usr/sbin/nginx","cmdline":["nginx","-g","daemon off;"],"uid":0,"user":"root","parentExe":"/sbin/init"},"target":{"kind":"network","protocol":"tcp","localAddr":"0.0.0.0","localPort":80,"remoteAddr":"","remotePort":0,"direction":"listen"},"raw":{"source":"proc_net"}}
+{"id":"trace-0003","timestamp":"2026-08-01T10:14:30.000Z","host":"web-01","category":"file","action":"file_modify","actor":{"pid":1240,"ppid":1,"exe":"/usr/sbin/nginx","cmdline":["nginx","-g","daemon off;"],"uid":0,"user":"root","parentExe":"/sbin/init"},"target":{"kind":"file","path":"/var/log/nginx/access.log","newPath":""},"raw":{"source":"inotify"}}
+
+# --- the interesting part starts here -------------------------------------
+
+{"id":"trace-0004","timestamp":"2026-08-01T10:15:32.412Z","host":"web-01","category":"process","action":"process_start","actor":{"pid":4711,"ppid":1240,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"trace-0005","timestamp":"2026-08-01T10:15:33.900Z","host":"web-01","category":"file","action":"file_create","actor":{"pid":4711,"ppid":1240,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"file","path":"/etc/cron.d/update","newPath":""},"raw":{"source":"inotify","watch":"/etc"}}
+{"id":"trace-0006","timestamp":"2026-08-01T10:15:35.412Z","host":"web-01","category":"network","action":"net_connect","actor":{"pid":4711,"ppid":1240,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"network","protocol":"tcp","localAddr":"10.0.2.15","localPort":51234,"remoteAddr":"203.0.113.10","remotePort":4444,"direction":"outbound"},"raw":{"source":"proc_net","inode":"98231"}}
+{"id":"trace-0007","timestamp":"2026-08-01T10:16:10.005Z","host":"web-01","category":"process","action":"process_exit","actor":{"pid":4711,"ppid":1240,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"none"},"raw":{"source":"netlink","exit_code":"0"}}
+
+# --- benign administrative activity, to give rules something to not fire on
+
+{"id":"trace-0008","timestamp":"2026-08-01T10:17:00.000Z","host":"web-01","category":"process","action":"process_start","actor":{"pid":4820,"ppid":900,"exe":"/usr/bin/apt","cmdline":["apt","upgrade","-y"],"uid":0,"user":"root","parentExe":"/usr/bin/sshd"},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"trace-0009","timestamp":"2026-08-01T10:17:04.250Z","host":"web-01","category":"file","action":"file_modify","actor":{"pid":4820,"ppid":900,"exe":"/usr/bin/apt","cmdline":["apt","upgrade","-y"],"uid":0,"user":"root","parentExe":"/usr/bin/sshd"},"target":{"kind":"file","path":"/etc/ssl/certs/ca-certificates.crt","newPath":""},"raw":{"source":"inotify","watch":"/etc"}}
+{"id":"trace-0010","timestamp":"2026-08-01T10:17:09.700Z","host":"web-01","category":"file","action":"file_rename","actor":{"pid":4820,"ppid":900,"exe":"/usr/bin/apt","cmdline":["apt","upgrade","-y"],"uid":0,"user":"root","parentExe":"/usr/bin/sshd"},"target":{"kind":"file","path":"/etc/apt/sources.list.dpkg-new","newPath":"/etc/apt/sources.list"},"raw":{"source":"inotify","watch":"/etc"}}
