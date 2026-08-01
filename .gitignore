@@ -1,0 +1,25 @@
+# Nim build artifacts
+nimcache/
+nimblecache/
+htmldocs/
+*.exe
+*.dll
+*.dylib
+*.so
+
+# Compiled binaries (nimble bin targets)
+/argus
+/tests/test_*
+!/tests/test_*.nim
+
+# Runtime output
+*.jsonl
+!tests/data/*.jsonl
+alerts/
+argus.log
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
