@@ -1,0 +1,115 @@
+# Argus starter rule pack — network activity.
+#
+# EDUCATIONAL. Network rules are the noisiest kind, because almost any
+# connection is legitimate on some host. These lean on *who* is connecting
+# rather than *where to*: a shell making an outbound connection is interesting
+# regardless of destination, whereas a destination alone rarely is.
+#
+# The polling network collector cannot see a connection that opens and closes
+# between two scans. Treat absence of these alerts as weak evidence.
+
+rules:
+  - id: ARG-NET-001
+    name: Outbound connection from a shell
+    severity: high
+    description: >
+      A shell process opened an outbound connection. Shells run commands; they
+      do not normally speak to the network themselves. This is the shape of a
+      reverse shell or of a command-and-control channel.
+    attack:
+      tactic: command-and-control
+      technique: T1071
+    references:
+      - https://attack.mitre.org/techniques/T1071/
+    when:
+      action: net_connect
+    match:
+      field: actor.exe
+      op: basename_in
+      values: [sh, bash, dash, zsh, ksh, ash, nc, ncat, netcat, socat]
+
+  - id: ARG-NET-002
+    name: Outbound connection to an uncommon port
+    severity: medium
+    description: >
+      An outbound connection to a port outside the handful that ordinary
+      software uses. Attacker tooling defaults to memorable high ports — 4444
+      and 1337 are in more tutorials than the rest of the range combined.
+    attack:
+      tactic: command-and-control
+      technique: T1571
+    references:
+      - https://attack.mitre.org/techniques/T1571/
+    when:
+      action: net_connect
+    match:
+      all:
+        - field: target.remotePort
+          op: not_in
+          values: [80, 443, 53, 22, 25, 465, 587, 993, 995, 123, 3306, 5432, 6379, 27017]
+        - field: target.remotePort
+          op: gt
+          values: [1024]
+        # Loopback traffic is between local processes and is not egress.
+        - field: target.remoteAddr
+          op: not_regex
+          values: ["^(127\\.|::1$)"]
+
+  - id: ARG-NET-003
+    name: Connection to a documentation address range
+    severity: medium
+    description: >
+      A connection to a range reserved for documentation and examples
+      (RFC 5737 / RFC 3849). Nothing real lives there, so this only appears in
+      test traffic, copied-and-pasted tooling — or the Argus demo, which uses
+      it precisely because connecting there is harmless.
+    attack:
+      tactic: command-and-control
+      technique: T1071
+    when:
+      action: net_connect
+    match:
+      field: target.remoteAddr
+      op: cidr
+      values: ["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"]
+
+  - id: ARG-NET-004
+    name: New listening socket on a high port
+    severity: medium
+    description: >
+      A process began listening on a high port. Servers listen on their own
+      well-known ports and do it at startup; a new listener appearing later is
+      worth a look. A bind shell looks exactly like this.
+    attack:
+      tactic: command-and-control
+      technique: T1571
+    when:
+      action: net_listen
+    match:
+      all:
+        - field: target.localPort
+          op: gt
+          values: [1024]
+        - field: target.localPort
+          op: not_in
+          values: [3306, 5432, 6379, 8080, 8443, 9090, 27017, 5000, 3000]
+
+  - id: ARG-NET-005
+    name: Listening socket bound to every interface by a shell
+    severity: high
+    description: >
+      A shell or netcat-like tool is listening on all interfaces. That is a
+      bind shell: a command channel anyone who can reach the host can use.
+    attack:
+      tactic: command-and-control
+      technique: T1571
+    when:
+      action: net_listen
+    match:
+      all:
+        - field: actor.exe
+          op: basename_in
+          values: [sh, bash, dash, zsh, nc, ncat, netcat, socat, python, python3, perl]
+        - field: target.localAddr
+          op: in
+          values: ["0.0.0.0", "::"]

@@ -1,0 +1,137 @@
+# Argus starter rule pack — correlation.
+#
+# EDUCATIONAL. These are the rules that justify the whole pipeline. Each step
+# on its own is either ordinary or barely suspicious; it is the *sequence*,
+# from the *same actor*, inside a *time window*, that means something.
+#
+# A correlation rule needs every step to complete within `window`, and every
+# step to agree on the `join` fields.
+#
+# ## A limitation you must understand before writing your own
+#
+# **File events cannot participate in an actor-joined correlation.** Neither
+# inotify nor a directory scan tells you which process made a change, so
+# Argus emits file events with no actor at all. `joinKey` on an absent field
+# returns empty, and an event with an empty join key can neither seed nor
+# advance a chain. A rule like "wrote to /tmp, then executed from /tmp, same
+# pid" therefore looks perfectly reasonable, loads without complaint, and can
+# never fire.
+#
+# That is exactly the silent-never-fires failure this project says it will not
+# ship, so the rules below correlate only process and network events, which do
+# carry an actor. tests/test_rulepack.nim asserts the pack stays that way.
+#
+# Closing the gap needs attribution the current collectors cannot provide —
+# fanotify with FAN_REPORT_PIDFD, or eBPF. Both are listed as future work in
+# docs/design.md.
+#
+# Joining on pid also means a chain that crosses a process boundary — a shell
+# that spawns a child which then connects out — will not link. Joining on a
+# process ancestry tree instead of a bare pid would fix that, and is likewise
+# beyond this teaching implementation.
+
+rules:
+  - id: ARG-CORR-001
+    name: Web server spawned a shell, which then connected out
+    severity: critical
+    type: correlation
+    window: 120s
+    join: [actor.pid]
+    description: >
+      A web server spawned a shell and that same shell then opened an outbound
+      connection. Either half alone is a maybe. Together, within two minutes,
+      from one process, this is command execution followed by a command-and-
+      control channel — the textbook post-exploitation sequence.
+    attack:
+      tactic: command-and-control
+      technique: T1071.001
+    references:
+      - https://attack.mitre.org/techniques/T1071/001/
+    sequence:
+      - id: shell-spawned
+        when:
+          action: process_start
+        match:
+          all:
+            - field: actor.exe
+              op: basename_in
+              values: [sh, bash, dash, zsh, ksh]
+            - field: actor.parentExe
+              op: basename_in
+              values: [nginx, httpd, apache2, php-fpm, lighttpd, caddy, tomcat]
+      - id: egress
+        when:
+          action: net_connect
+        match:
+          field: target.remotePort
+          op: not_in
+          values: [80, 443, 53]
+
+  - id: ARG-CORR-002
+    name: Web server spawned a shell, which then began listening
+    severity: critical
+    type: correlation
+    window: 120s
+    join: [actor.pid]
+    description: >
+      A web server spawned a shell and that same shell then opened a listening
+      socket. This is a bind shell: instead of calling out, the intruder leaves
+      a door open on the host. It is the inbound counterpart of ARG-CORR-001
+      and is missed by egress-only monitoring.
+    attack:
+      tactic: command-and-control
+      technique: T1571
+    sequence:
+      - id: shell-spawned
+        when:
+          action: process_start
+        match:
+          all:
+            - field: actor.exe
+              op: basename_in
+              values: [sh, bash, dash, zsh, ksh]
+            - field: actor.parentExe
+              op: basename_in
+              values: [nginx, httpd, apache2, php-fpm, lighttpd, caddy, tomcat]
+      - id: listener
+        when:
+          action: net_listen
+        match:
+          field: target.localPort
+          op: gt
+          values: [1024]
+
+  - id: ARG-CORR-003
+    name: Reconnaissance followed by an outbound connection, same account
+    severity: high
+    type: correlation
+    window: 300s
+    join: [actor.user]
+    description: >
+      One account ran a host-discovery command and then connected outbound
+      within five minutes. Joining on the account rather than the pid is
+      deliberately looser than ARG-CORR-001: it survives the intruder moving
+      between processes, at the cost of firing when one busy user happens to do
+      both. Treat it as a lead, not a finding.
+    attack:
+      tactic: discovery
+      technique: T1033
+    sequence:
+      - id: recon
+        when:
+          action: process_start
+        match:
+          field: actor.exe
+          op: basename_in
+          values: [whoami, id, uname, hostname, w, who, netstat, ss, lastlog]
+      - id: egress
+        when:
+          action: net_connect
+        match:
+          all:
+            - field: target.remotePort
+              op: not_in
+              values: [80, 443, 53, 22]
+            - field: target.remoteAddr
+              op: not_regex
+              values: ["^(127\\.|::1$)"]

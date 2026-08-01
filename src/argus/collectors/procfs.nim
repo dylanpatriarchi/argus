@@ -37,6 +37,13 @@ type
     uid*: int
     comm*: string
     exe*: string
+    exeFromLink*: bool ## true when `exe` came from the kernel's own
+                       ## `/proc/<pid>/exe` symlink, false when it is a
+                       ## fallback to argv[0]. Recorded at the point the
+                       ## distinction is actually known — inferring it later by
+                       ## comparing `exe` to `cmdline[0]` is wrong, because
+                       ## those are legitimately equal whenever a program is
+                       ## invoked by absolute path.
     user*: string
     cmdline*: seq[string]
     startTicks*: uint64
@@ -189,6 +196,7 @@ proc readProcess*(root: string; pid: int;
 
   snap.cmdline = parseProcCmdline(readFileOrEmpty(dir / "cmdline"))
   snap.exe = readLinkOrEmpty(dir / "exe")
+  snap.exeFromLink = snap.exe.len > 0
 
   # `exe` needs privilege for other users' processes. Falling back to argv[0]
   # is better than nothing, but it is attacker-controlled and must not be

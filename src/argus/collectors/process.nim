@@ -88,9 +88,15 @@ proc processEvent(snap: ProcSnapshot; action: EventAction;
     raw["comm"] = snap.comm
   if snap.startTicks > 0:
     raw["start_ticks"] = $snap.startTicks
-  if snap.exe.len > 0 and snap.cmdline.len > 0 and snap.exe == snap.cmdline[0]:
+  if snap.exe.len > 0 and not snap.exeFromLink:
     # argv[0] is controlled by the process itself. When it is all we have, say
     # so, so a rule author is not misled into trusting it as the real path.
+    #
+    # This reads the flag the reader set rather than comparing `exe` to
+    # `cmdline[0]`: those are equal whenever a program is invoked by absolute
+    # path, so the comparison flagged perfectly trustworthy paths as
+    # attacker-controlled and silently suppressed every rule that excludes
+    # them.
     raw["exe_source"] = "argv0"
   initEvent(action = action,
             actor = toActor(snap, exeOf(parents, snap.ppid)),

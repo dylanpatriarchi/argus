@@ -148,8 +148,16 @@ rules:
     check alerts[0].ruleId == "FIRST"
     check alerts[1].ruleId == "SECOND"
 
-  test "a correlation rule raises nothing through the single-event path":
-    # Milestone 6 wires these up; until then they must be inert, not crash.
+  test "a correlation rule the trace never completes raises nothing":
+    # The trace contains no net_accept, so the chain cannot finish.
+    #
+    # This test previously used `{ category: network }` for the second step,
+    # back when correlation was inert and any pair of steps was equally
+    # unreachable. Now that milestone 6 has wired correlation up, that rule
+    # genuinely completes on this trace — twice — and the assertion was
+    # testing nothing. Narrowing the step keeps the intent: an incomplete
+    # chain must stay silent. Completed chains are covered in
+    # tests/test_correlation.nim.
     let rules = loadRules("""
 rules:
   - id: C
@@ -159,7 +167,7 @@ rules:
     window: 60s
     sequence:
       - { when: { category: process } }
-      - { when: { category: network } }
+      - { when: { action: net_accept } }
 """, "<test>")
     check newEngine(rules).replayFile(TracePath).len == 0
 

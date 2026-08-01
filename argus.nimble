@@ -26,6 +26,13 @@ const testModules = [
   "tests/test_bus.nim",
   "tests/test_procfs.nim",
   "tests/test_collector.nim",
+  "tests/test_filewatch.nim",
+  "tests/test_procnet.nim",
+  "tests/test_network.nim",
+  "tests/test_correlation.nim",
+  "tests/test_config.nim",
+  "tests/test_runner.nim",
+  "tests/test_rulepack.nim",
 ]
 
 task test, "Run the unit test suite":

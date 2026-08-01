@@ -1,0 +1,45 @@
+# Argus correlation event trace — SYNTHETIC. Nothing here was collected from a
+# real host; it was hand-written to drive the milestone 6 correlation tests
+# deterministically, without provoking any activity on the machine under test.
+#
+# The story it tells, on one Linux web server:
+#   * nginx starts and listens on :80;
+#   * it spawns two shells within seconds of each other (pids 5001 and 5002);
+#   * pid 5001 stages a file in /tmp and then connects out to port 4444 — a
+#     complete chain;
+#   * pid 5002 does neither, and its later connection to :443 is ordinary — its
+#     chain is left half-finished on purpose, so the tests can watch it expire;
+#   * a binary runs from /tmp and deletes itself, but the collector could not
+#     resolve the account behind it, so a rule joined on actor.user must refuse
+#     to correlate the two;
+#   * pid 5002 finally connects out to an odd port long after its window has
+#     closed, which must NOT fire.
+#
+# The interleaved pids are the point: two chains in flight at once must not
+# borrow each other's steps.
+#
+# One JSON object per line. Blank lines and '#' comments are ignored.
+
+{"id":"corr-0001","timestamp":"2026-08-02T10:00:00.000Z","host":"corr-01","category":"process","action":"process_start","actor":{"pid":1200,"ppid":1,"exe":"/usr/sbin/nginx","cmdline":["nginx","-g","daemon off;"],"uid":0,"user":"root","parentExe":"/sbin/init"},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"corr-0002","timestamp":"2026-08-02T10:00:00.500Z","host":"corr-01","category":"network","action":"net_listen","actor":{"pid":1200,"ppid":1,"exe":"/usr/sbin/nginx","cmdline":["nginx","-g","daemon off;"],"uid":0,"user":"root","parentExe":"/sbin/init"},"target":{"kind":"network","protocol":"tcp","localAddr":"0.0.0.0","localPort":80,"remoteAddr":"","remotePort":0,"direction":"listen"},"raw":{"source":"proc_net"}}
+
+# --- two shells, seconds apart, from the same web server ---------------------
+
+{"id":"corr-0003","timestamp":"2026-08-02T10:00:05.000Z","host":"corr-01","category":"process","action":"process_start","actor":{"pid":5001,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"corr-0004","timestamp":"2026-08-02T10:00:07.000Z","host":"corr-01","category":"process","action":"process_start","actor":{"pid":5002,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-c","sleep 300"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"corr-0005","timestamp":"2026-08-02T10:00:09.000Z","host":"corr-01","category":"file","action":"file_create","actor":{"pid":5001,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"file","path":"/tmp/stage.tar","newPath":""},"raw":{"source":"inotify","watch":"/tmp"}}
+{"id":"corr-0006","timestamp":"2026-08-02T10:00:12.000Z","host":"corr-01","category":"file","action":"file_create","actor":{"pid":5002,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-c","sleep 300"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"file","path":"/var/tmp/notes.txt","newPath":""},"raw":{"source":"inotify","watch":"/var/tmp"}}
+{"id":"corr-0007","timestamp":"2026-08-02T10:00:20.000Z","host":"corr-01","category":"network","action":"net_connect","actor":{"pid":5001,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"network","protocol":"tcp","localAddr":"10.0.2.15","localPort":51234,"remoteAddr":"203.0.113.10","remotePort":4444,"direction":"outbound"},"raw":{"source":"proc_net","inode":"98231"}}
+{"id":"corr-0008","timestamp":"2026-08-02T10:00:24.000Z","host":"corr-01","category":"network","action":"net_connect","actor":{"pid":5002,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-c","sleep 300"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"network","protocol":"tcp","localAddr":"10.0.2.15","localPort":51240,"remoteAddr":"198.51.100.20","remotePort":443,"direction":"outbound"},"raw":{"source":"proc_net","inode":"98244"}}
+{"id":"corr-0009","timestamp":"2026-08-02T10:00:40.000Z","host":"corr-01","category":"process","action":"process_exit","actor":{"pid":5001,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-i"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"none"},"raw":{"source":"netlink","exit_code":"0"}}
+
+# --- drop, run, delete — but the account behind it was never resolved --------
+# actor.uid and actor.user are absent, not empty: the collector could not read
+# them. A rule joined on actor.user must therefore refuse to correlate these.
+
+{"id":"corr-0010","timestamp":"2026-08-02T10:01:30.000Z","host":"corr-01","category":"process","action":"process_start","actor":{"pid":6001,"ppid":1,"exe":"/tmp/.x","cmdline":["/tmp/.x"],"parentExe":""},"target":{"kind":"none"},"raw":{"source":"netlink"}}
+{"id":"corr-0011","timestamp":"2026-08-02T10:01:33.000Z","host":"corr-01","category":"file","action":"file_delete","actor":{"pid":6001,"ppid":1,"exe":"/tmp/.x","cmdline":["/tmp/.x"],"parentExe":""},"target":{"kind":"file","path":"/tmp/.x","newPath":""},"raw":{"source":"inotify","watch":"/tmp"}}
+
+# --- far too late: pid 5002's chain expired more than a minute ago -----------
+
+{"id":"corr-0012","timestamp":"2026-08-02T10:02:40.000Z","host":"corr-01","category":"network","action":"net_connect","actor":{"pid":5002,"ppid":1200,"exe":"/usr/bin/bash","cmdline":["bash","-c","sleep 300"],"uid":33,"user":"www-data","parentExe":"/usr/sbin/nginx"},"target":{"kind":"network","protocol":"tcp","localAddr":"10.0.2.15","localPort":51299,"remoteAddr":"203.0.113.10","remotePort":9001,"direction":"outbound"},"raw":{"source":"proc_net","inode":"98301"}}

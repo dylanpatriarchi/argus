@@ -1,0 +1,153 @@
+# Argus starter rule pack — process activity.
+#
+# EDUCATIONAL. These are well-known, widely-published detection patterns,
+# deliberately simple so they can be read and understood. A production EDR
+# would carry hundreds of these with far more context and tuning. Expect false
+# positives on a busy host; that is part of what this pack is here to teach.
+#
+# Every rule carries a MITRE ATT&CK technique so alerts can be pivoted on in a
+# SIEM. Field paths are documented in docs/design.md.
+
+rules:
+  - id: ARG-PROC-001
+    name: Interactive shell spawned by a web server
+    severity: high
+    description: >
+      A web server process spawned a shell. Web servers execute application
+      code, not interactive shells, so this is the classic shape of command
+      execution through a web application vulnerability.
+    attack:
+      tactic: execution
+      technique: T1059.004
+    references:
+      - https://attack.mitre.org/techniques/T1059/004/
+    when:
+      action: process_start
+    match:
+      all:
+        - field: actor.exe
+          op: basename_in
+          values: [sh, bash, dash, zsh, ksh, ash]
+        - field: actor.parentExe
+          op: basename_in
+          values: [nginx, httpd, apache2, php-fpm, lighttpd, caddy, tomcat]
+
+  - id: ARG-PROC-002
+    name: Shell spawned by a database server
+    severity: high
+    description: >
+      A database process spawned a shell. Databases run queries, not shells.
+      This is what successful command execution through a database looks like.
+    attack:
+      tactic: execution
+      technique: T1059.004
+    when:
+      action: process_start
+    match:
+      all:
+        - field: actor.exe
+          op: basename_in
+          values: [sh, bash, dash, zsh, ksh]
+        - field: actor.parentExe
+          op: basename_in
+          values: [mysqld, postgres, mongod, redis-server]
+
+  - id: ARG-PROC-003
+    name: Download piped straight into a shell
+    severity: high
+    description: >
+      A command line that fetches a remote file and pipes it directly into an
+      interpreter. Common in real installation instructions, which is exactly
+      why it is also common in intrusions — and why this is medium-confidence
+      rather than damning on its own.
+    attack:
+      tactic: execution
+      technique: T1059.004
+    when:
+      action: process_start
+    match:
+      field: actor.cmdlineText
+      op: regex
+      values:
+        - "(curl|wget)\\s[^|]*\\|\\s*(ba|z|k|da)?sh"
+
+  - id: ARG-PROC-004
+    name: Base64-decoded payload executed
+    severity: medium
+    description: >
+      A command line that decodes base64 and hands the result to a shell.
+      Encoding is used to get past naive command-line inspection; it is rare in
+      software people write on purpose.
+    attack:
+      tactic: defense-evasion
+      technique: T1027
+    when:
+      action: process_start
+    match:
+      field: actor.cmdlineText
+      op: regex
+      values:
+        - "base64\\s+(-d|--decode)[^|]*\\|"
+        - "echo\\s+[A-Za-z0-9+/=]{24,}\\s*\\|\\s*base64"
+
+  - id: ARG-PROC-005
+    name: Process executing from a world-writable directory
+    severity: medium
+    description: >
+      A binary was executed out of /tmp, /var/tmp or /dev/shm. Legitimate
+      software installs to /usr or /opt. Anywhere anyone can write is a
+      staging area, and running from one is a deliberate choice.
+    attack:
+      tactic: defense-evasion
+      technique: T1036.005
+    when:
+      action: process_start
+    match:
+      all:
+        - field: actor.exe
+          op: path_under
+          values: ["/tmp", "/var/tmp", "/dev/shm"]
+        # argv[0] is set by the process itself, so an exe path that could only
+        # have come from there is not evidence of anything.
+        - field: raw.exe_source
+          op: not_exists
+
+  - id: ARG-PROC-006
+    name: Host reconnaissance by a service account
+    severity: low
+    description: >
+      A service account ran a host-discovery command. Administrators run these
+      constantly and it means nothing from them; from the account a web server
+      runs as, it is someone looking around after getting in.
+    attack:
+      tactic: discovery
+      technique: T1033
+    when:
+      action: process_start
+    match:
+      all:
+        - field: actor.exe
+          op: basename_in
+          values: [whoami, id, hostname, uname, lastlog, w, who]
+        - field: actor.user
+          op: in
+          values: [www-data, nginx, apache, httpd, nobody, postgres, mysql]
+
+  - id: ARG-PROC-007
+    name: Attempt to clear shell history
+    severity: medium
+    description: >
+      A command line that truncates or unsets shell history. Nothing needs to
+      do this except someone removing a record of what they typed.
+    attack:
+      tactic: defense-evasion
+      technique: T1070.003
+    when:
+      action: process_start
+    match:
+      field: actor.cmdlineText
+      op: regex
+      values:
+        - "history\\s+-c"
+        - "(rm|shred|truncate)\\s[^|]*\\.(bash|zsh|sh)_history"
+        - "unset\\s+HISTFILE"

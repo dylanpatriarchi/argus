@@ -12,11 +12,11 @@
 ## rule format.
 
 import ./argus/[types, alert, serialization, sinks,
-                fields, patterns, rule, matcher, ruleload, engine,
-                bus, collectors]
+                fields, patterns, rule, matcher, ruleload, engine, correlation,
+                bus, collectors, config, runner]
 export types, alert, serialization, sinks
-export fields, patterns, rule, matcher, ruleload, engine
-export bus, collectors
+export fields, patterns, rule, matcher, ruleload, engine, correlation
+export bus, collectors, config, runner
 
 const
   ArgusVersion* = "0.1.0"
@@ -26,7 +26,11 @@ it is not a production EDR and must not be relied on as a security control.
 It is read-only: it observes and reports, and never modifies other processes."""
 
 when isMainModule:
-  import std/[os, strutils, tables, times]
+  import std/[os, strutils, tables, times, atomics]
+
+  var stopRequested: Atomic[bool]
+    ## Set by the Ctrl-C handler; the run loop checks it between drains so a
+    ## shutdown still flushes what was already collected.
 
   proc demoAlert(): Alert =
     ## A realistic-looking but entirely synthetic alert, so the sinks can be
@@ -73,29 +77,109 @@ usage:
   argus check-trace FILE      validate a recorded JSONL event trace and summarize it
   argus rules PATH            load a rule file or directory and list what it contains
   argus replay TRACE RULES    run a recorded trace through a rule pack
-  argus doctor                report which collectors can run here, and what they need
+  argus doctor [--config F]   report which collectors can run here, and what they need
+  argus config [--config F]   show the effective configuration and where it came from
+  argus run [--config F]      watch this host  [--rules P] [--duration N] [--json P]
 
+Argus is read-only. It observes and reports; it never modifies another process.
 See docs/design.md for the event schema, collector interface and rule format.
 """
 
-  proc allCollectors(): CollectorSet =
-    newCollectorSet(newProcessCollector())
+  proc flagValue(args: seq[string]; name: string; default = ""): string =
+    ## `--name value` or `--name=value`.
+    result = default
+    for i, a in args:
+      if a == "--" & name and i + 1 < args.len:
+        return args[i + 1]
+      if a.startsWith("--" & name & "="):
+        return a[(name.len + 3) .. ^1]
 
-  proc cmdDoctor() =
+  proc loadConfigOr(args: seq[string]): tuple[config: Config, source: string] =
+    try:
+      loadConfig(flagValue(args, "config"))
+    except ConfigError as e:
+      stderr.write "config error: " & e.msg & "\n"
+      quit 1
+
+  proc applyOverrides(c: var Config; args: seq[string]) =
+    ## Command-line flags win over the file, so a one-off run needs no edit.
+    let rules = flagValue(args, "rules")
+    if rules.len > 0:
+      c.rulesPath = rules
+    let jsonPath = flagValue(args, "json")
+    if jsonPath.len > 0:
+      c.json.enabled = true
+      c.json.path = jsonPath
+
+  proc allCollectors(c: Config): CollectorSet =
+    buildCollectors(c)
+
+  proc cmdDoctor(args: seq[string]) =
     ## Report what Argus can and cannot see on this host, before collecting
     ## anything. Being honest about missing coverage matters more than looking
     ## capable.
+    let (cfg, source) = loadConfigOr(args)
     echo "argus ", ArgusVersion, " — collector report for ", defaultHost()
+    echo "config: ", source
     echo ""
-    echo allCollectors().privilegeReport()
+    let set = allCollectors(cfg)
+    echo set.privilegeReport()
     echo ""
-    let usable = allCollectors().availableCollectors()
+    let usable = set.availableCollectors()
     if usable.len == 0:
       echo "No collectors can run here. Argus would observe nothing."
     else:
-      echo $usable.len, " collector(s) can run here:"
+      echo $usable.len, " of ", $set.len, " collector(s) can run here:"
       for c in usable:
         echo "  ", c.describe()
+
+  proc cmdConfig(args: seq[string]) =
+    var (cfg, source) = loadConfigOr(args)
+    applyOverrides(cfg, args)
+    echo "source: ", source
+    echo cfg.summary()
+
+  proc cmdRun(args: seq[string]) =
+    var (cfg, source) = loadConfigOr(args)
+    applyOverrides(cfg, args)
+
+    var duration = DurationZero
+    let durationText = flagValue(args, "duration")
+    if durationText.len > 0:
+      try:
+        duration = parseDurationText(durationText, "--duration")
+      except ConfigError as e:
+        stderr.write e.msg & "\n"
+        quit 2
+
+    var runner: Runner
+    try:
+      runner = newRunner(cfg)
+    except RuleLoadError as e:
+      # Refuse to start rather than run with silently fewer detections.
+      stderr.write "rule error: " & e.msg & "\n"
+      quit 1
+    except IOError as e:
+      stderr.write "sink error: " & e.msg & "\n"
+      quit 1
+
+    stderr.write "argus " & ArgusVersion & " — read-only endpoint monitor (educational)\n"
+    stderr.write "config:     " & source & "\n"
+
+    setControlCHook(proc () {.noconv.} = stopRequested.store(true))
+    let stats = runner.run(
+      duration,
+      shouldStop = proc (): bool = stopRequested.load(),
+      onStarted = proc (r: Runner) =
+        stderr.write r.startupReport() & "\n" &
+          (if duration == DurationZero: "Watching. Ctrl-C to stop.\n"
+           else: "Watching for " & $duration.inSeconds & "s.\n") & "\n")
+
+    stderr.write "\n" & runner.engine.stats.summary() & "\n"
+    stderr.write stats.summary() & "\n"
+    let corr = runner.engine.correlationSummary()
+    if corr.len > 0:
+      stderr.write corr & "\n"
 
   proc cmdRules(path: string) =
     var rules: RuleSet
@@ -188,7 +272,11 @@ See docs/design.md for the event schema, collector interface and rule format.
       quit 2
     cmdReplay(args[1], args[2])
   of "doctor":
-    cmdDoctor()
+    cmdDoctor(args)
+  of "config":
+    cmdConfig(args)
+  of "run":
+    cmdRun(args)
   of "help", "--help", "-h":
     printUsage()
   else:
