@@ -1,0 +1,71 @@
+# Rule fixture for the replay tests. Written against tests/data/sample_trace.jsonl,
+# which is synthetic — nothing here was collected from a real host.
+
+rules:
+  - id: TEST-SHELL
+    name: Interactive shell spawned by a web server
+    severity: high
+    description: >
+      A web server process spawned a shell. The classic shape of command
+      execution through a web application.
+    attack:
+      tactic: execution
+      technique: T1059.004
+    when:
+      action: process_start
+    match:
+      all:
+        - field: actor.exe
+          op: basename_in
+          values: [sh, bash, dash, zsh]
+        - field: actor.parentExe
+          op: basename_in
+          values: [nginx, httpd, apache2, php-fpm]
+
+  - id: TEST-ETC-WRITE
+    name: Sensitive path written by an unexpected process
+    severity: medium
+    description: Something other than the package manager modified /etc.
+    attack:
+      tactic: persistence
+      technique: T1053.003
+    when:
+      category: file
+    match:
+      all:
+        - field: target.path
+          op: path_under
+          values: ["/etc"]
+        - field: actor.exe
+          op: not_in
+          values: ["/usr/bin/apt", "/usr/bin/dpkg", "/usr/bin/apt-get"]
+
+  - id: TEST-ODD-PORT
+    name: Outbound connection to an unusual port
+    severity: high
+    attack:
+      tactic: command-and-control
+      technique: T1571
+    when:
+      action: net_connect
+    match:
+      field: target.remotePort
+      op: not_in
+      values: [80, 443, 53]
+
+  - id: TEST-NEVER
+    name: A rule that should not fire on this trace
+    severity: critical
+    when:
+      category: process
+    match:
+      field: actor.user
+      op: equals
+      values: [nobody]
+
+  - id: TEST-DISABLED
+    name: A disabled rule that would otherwise fire on everything
+    severity: info
+    enabled: false
+    when:
+      category: process

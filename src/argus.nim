@@ -11,8 +11,10 @@
 ## See `docs/design.md` for the event schema, the collector interface and the
 ## rule format.
 
-import ./argus/[types, alert, serialization, sinks]
+import ./argus/[types, alert, serialization, sinks,
+                fields, patterns, rule, matcher, ruleload, engine]
 export types, alert, serialization, sinks
+export fields, patterns, rule, matcher, ruleload, engine
 
 const
   ArgusVersion* = "0.1.0"
@@ -64,13 +66,48 @@ when isMainModule:
     echo """argus """ & ArgusVersion & """ — educational endpoint monitor
 
 usage:
-  argus version            print version and the project's scope disclaimer
-  argus demo               emit a synthetic alert through the console and JSON sinks
-  argus check-trace FILE   validate a recorded JSONL event trace and summarize it
+  argus version               print version and the project's scope disclaimer
+  argus demo                  emit a synthetic alert through the console and JSON sinks
+  argus check-trace FILE      validate a recorded JSONL event trace and summarize it
+  argus rules PATH            load a rule file or directory and list what it contains
+  argus replay TRACE RULES    run a recorded trace through a rule pack
 
-Milestone 1 ships the event model and the alert sinks. Collectors and the rule
-engine arrive in later milestones; see docs/design.md.
+Collectors arrive in later milestones; see docs/design.md.
 """
+
+  proc cmdRules(path: string) =
+    var rules: RuleSet
+    try:
+      rules = if dirExists(path): loadRuleDir(path) else: loadRuleFile(path)
+    except RuleLoadError as e:
+      stderr.write "rule error: " & e.msg & "\n"
+      quit 1
+    echo path, ": ", rules.len, " rule(s)"
+    for r in rules.rules:
+      echo "  ", r.describe()
+      echo "      fields: ", r.referencedFields().join(", ")
+
+  proc cmdReplay(tracePath, rulesPath: string) =
+    var rules: RuleSet
+    try:
+      rules = if dirExists(rulesPath): loadRuleDir(rulesPath)
+              else: loadRuleFile(rulesPath)
+    except RuleLoadError as e:
+      stderr.write "rule error: " & e.msg & "\n"
+      quit 1
+    var events: seq[Event]
+    try:
+      events = loadTrace(tracePath)
+    except EventParseError as e:
+      stderr.write "invalid trace: " & e.msg & "\n"
+      quit 1
+
+    let engine = newEngine(rules)
+    let console = newConsoleSink()
+    for alert in engine.processAll(events):
+      console.submit(alert)
+    console.close()
+    stderr.write "\n" & engine.stats.summary() & "\n"
 
   proc cmdDemo() =
     let alert = demoAlert()
@@ -118,6 +155,16 @@ engine arrive in later milestones; see docs/design.md.
       stderr.write "check-trace needs a file path\n"
       quit 2
     cmdCheckTrace(args[1])
+  of "rules":
+    if args.len < 2:
+      stderr.write "rules needs a rule file or directory\n"
+      quit 2
+    cmdRules(args[1])
+  of "replay":
+    if args.len < 3:
+      stderr.write "replay needs a trace file and a rule file or directory\n"
+      quit 2
+    cmdReplay(args[1], args[2])
   of "help", "--help", "-h":
     printUsage()
   else:
