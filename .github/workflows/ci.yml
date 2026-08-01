@@ -34,3 +34,12 @@ jobs:
           ./argus version
           ./argus demo
           ./argus check-trace tests/data/sample_trace.jsonl
+          ./argus doctor
+          ./argus config
+          ./argus rules rules/
+          ./argus replay tests/data/sample_trace.jsonl rules/
+
+      - name: Run the safe demo end to end
+        # Linux runner, so the collectors actually run and the demo exercises
+        # live detection rather than stopping at the replay step.
+        run: ./scripts/demo.sh

@@ -1,0 +1,168 @@
+# Argus starter rule pack — file activity.
+#
+# EDUCATIONAL. These watch the places attackers put things to survive a reboot.
+# They only see paths the file collector is configured to watch, so a rule here
+# is silent unless the corresponding path is in your `collectors.file.paths`.
+# `argus doctor` will tell you what is actually being watched.
+#
+# Package managers legitimately write to most of these locations, so several
+# rules exclude them. That exclusion is also the obvious way to evade these
+# rules, which is a fair thing to notice about a teaching rule pack.
+
+rules:
+  - id: ARG-FILE-001
+    name: Cron entry created or modified
+    severity: high
+    description: >
+      Something wrote to a cron directory. Cron is the most durable and most
+      commonly used persistence mechanism on Linux, and outside of package
+      installs and configuration management almost nothing writes here.
+    attack:
+      tactic: persistence
+      technique: T1053.003
+    references:
+      - https://attack.mitre.org/techniques/T1053/003/
+    when:
+      category: file
+    match:
+      all:
+        - field: target.path
+          op: path_under
+          values: ["/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly",
+                   "/etc/cron.weekly", "/etc/cron.monthly", "/var/spool/cron"]
+        - field: actor.exe
+          op: not_in
+          values: ["/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get",
+                   "/usr/bin/rpm", "/usr/bin/dnf", "/usr/bin/yum"]
+
+  - id: ARG-FILE-002
+    name: SSH authorized_keys modified
+    severity: critical
+    description: >
+      An SSH authorized_keys file changed. Adding a key here grants durable,
+      password-free access to the account, which is why it is one of the first
+      things done after a compromise.
+    attack:
+      tactic: persistence
+      technique: T1098.004
+    references:
+      - https://attack.mitre.org/techniques/T1098/004/
+    when:
+      category: file
+    match:
+      field: target.path
+      op: glob
+      values:
+        - "/home/*/.ssh/authorized_keys*"
+        - "/root/.ssh/authorized_keys*"
+
+  - id: ARG-FILE-003
+    name: Account database modified
+    severity: high
+    description: >
+      /etc/passwd, /etc/shadow, /etc/group or /etc/sudoers changed outside the
+      tools that normally manage them. Adding an account, or granting one sudo,
+      looks exactly like this.
+    attack:
+      tactic: persistence
+      technique: T1098
+    when:
+      category: file
+    match:
+      all:
+        - field: target.path
+          op: in
+          values: ["/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow",
+                   "/etc/sudoers"]
+        - field: actor.exe
+          op: not_in
+          values: ["/usr/sbin/useradd", "/usr/sbin/usermod", "/usr/sbin/groupadd",
+                   "/usr/bin/passwd", "/usr/sbin/visudo", "/usr/bin/dpkg"]
+
+  - id: ARG-FILE-004
+    name: systemd unit created or modified
+    severity: high
+    description: >
+      A systemd unit file changed. A unit that runs at boot is persistence with
+      the convenience of a supported, documented mechanism.
+    attack:
+      tactic: persistence
+      technique: T1543.002
+    when:
+      category: file
+    match:
+      all:
+        - field: target.path
+          op: path_under
+          values: ["/etc/systemd/system", "/usr/lib/systemd/system",
+                   "/lib/systemd/system"]
+        - field: actor.exe
+          op: not_in
+          values: ["/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/rpm",
+                   "/usr/bin/systemctl"]
+
+  - id: ARG-FILE-005
+    name: Shell startup file modified
+    severity: medium
+    description: >
+      A shell profile changed. Anything appended here runs the next time that
+      user opens a shell — quieter than cron, and often overlooked.
+    attack:
+      tactic: persistence
+      technique: T1546.004
+    when:
+      category: file
+    match:
+      field: target.path
+      op: glob
+      values:
+        - "/home/*/.bashrc"
+        - "/home/*/.bash_profile"
+        - "/home/*/.profile"
+        - "/home/*/.zshrc"
+        - "/root/.bashrc"
+        - "/root/.profile"
+        - "/etc/profile"
+        - "/etc/profile.d/*"
+
+  - id: ARG-FILE-006
+    name: New file staged in a world-writable directory
+    severity: low
+    description: >
+      A file appeared in /tmp, /var/tmp or /dev/shm. On its own this is
+      completely ordinary — editors, compilers and package managers all do it.
+      It matters as the first half of a chain, which is why it is low severity
+      here and why ARG-CORR-002 correlates it with something that follows.
+    attack:
+      tactic: defense-evasion
+      technique: T1036.005
+    when:
+      action: file_create
+    match:
+      field: target.path
+      op: path_under
+      values: ["/tmp", "/var/tmp", "/dev/shm"]
+
+  - id: ARG-FILE-007
+    name: Web-accessible directory received a script
+    severity: high
+    description: >
+      A script file appeared under a web root. This is what dropping a web
+      shell looks like: from then on the attacker has a command channel that
+      arrives as ordinary HTTP traffic.
+    attack:
+      tactic: persistence
+      technique: T1505.003
+    references:
+      - https://attack.mitre.org/techniques/T1505/003/
+    when:
+      category: file
+    match:
+      all:
+        - field: target.path
+          op: path_under
+          values: ["/var/www", "/srv/http", "/usr/share/nginx/html"]
+        - field: target.path
+          op: regex
+          values: ["\\.(php|phtml|jsp|jspx|asp|aspx|cgi|pl|py|sh)$"]
+          ignore_case: true

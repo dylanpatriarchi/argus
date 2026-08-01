@@ -20,107 +20,90 @@ rule-based detection engine that raises alerts mapped to MITRE ATT&CK.
 - **Defensive and observational only.** Argus reads telemetry. It never
   injects into, tampers with, hides from, or modifies other processes. There is
   no offensive capability in this codebase and none will be added.
-- **Least privilege.** Each collector documents exactly which privilege it
-  needs and why. Nothing asks for more than its telemetry requires, and Argus
-  never asks you to weaken host security to run it.
+- **Least privilege, and honest about it.** Each collector declares exactly
+  what it needs and what it can still see without it. `argus doctor` prints
+  that report before anything is collected. Argus never asks you to weaken host
+  security.
 - **Normalize early.** Raw platform structures stop at the collector boundary.
   Everything downstream — engine, rules, sinks — sees only the normalized
   `Event` type.
+- **Never lose anything silently.** When the bus fills it drops events and
+  *counts* them; when correlation state hits its cap it evicts and *counts*
+  that; when a collector cannot start it is *named*. A monitor that looks
+  healthy while observing nothing is worse than one that admits a gap.
 - **Handle data responsibly.** Command lines and file paths routinely contain
-  personal data. Argus collects the minimum the rules need and gives you
-  configuration to narrow it further.
+  personal data. The default watch list is short and explicit rather than
+  "everything, filtered later".
 
 ## Pipeline
 
 ```
 collectors ──▶ normalizer ──▶ event bus ──▶ rule engine ──▶ alert sinks
-(platform)     (to Event)     (in-proc)     (YAML rules)    (json/console)
+(platform)     (to Event)     (bounded,     (YAML rules +    (json / console
+                              threaded)     correlation)      / pluggable)
 ```
 
-## Getting started
+## Quick start
 
-Requires Nim 2.0 or newer.
+Requires Nim 2.0+.
 
 ```sh
 nimble build      # produces ./argus
-nimble test       # runs the unit suite
+nimble test       # 721 unit tests
 nimble lint       # type-checks every module
 
-./argus version                              # version + scope disclaimer
-./argus demo                                 # a synthetic alert through both sinks
-./argus check-trace tests/data/sample_trace.jsonl
+./argus doctor                                     # what can be collected here
+./argus rules rules/                               # what the pack detects
+./argus replay tests/data/sample_trace.jsonl rules/ # test rules deterministically
+./argus run --duration 30                          # watch this host
 ```
 
-`argus demo` emits a **synthetic** alert — nothing on your machine is observed
-to produce it. It exists so the alert sinks can be seen working before any
-collector exists:
+Or run the guided walkthrough, which is safe and self-contained:
+
+```sh
+./scripts/demo.sh
+```
+
+### Replaying a trace
+
+The fastest way to see the whole thing work — and the way the rules are tested.
+No host activity is observed; the trace is a file in the repository.
 
 ```
-[CRITICAL] ARG-DEMO-001  Interactive shell spawned by a web server, then outbound connection
-    when   2026-08-01T10:15:35.512Z  host   argus-demo
+$ ./argus replay tests/data/sample_trace.jsonl rules/
+
+[HIGH] ARG-PROC-001  Interactive shell spawned by a web server
+    when   2026-08-01T10:15:32.412Z  host   web-01
     attack T1059.004 · execution  https://attack.mitre.org/techniques/T1059/004/
     evidence
       · process_start /usr/bin/bash (pid 4711)
-          exe    /usr/bin/bash
-          cmdline bash -i
           parent /usr/sbin/nginx (pid 1240)
           user   www-data (uid 33)
+
+[CRITICAL] ARG-CORR-001  Web server spawned a shell, which then connected out
+    attack T1071.001 · command-and-control
+    evidence
+      · process_start /usr/bin/bash (pid 4711)
       · net_connect tcp 203.0.113.10:4444
 ```
 
-The same alert also goes out as one line of JSON, which is what a SIEM would
-ingest.
+The last one is the point of the whole project: neither half is damning alone,
+but the *sequence*, from the *same process*, inside a *time window*, is.
 
-## Using it as a library
+The same trace contains three benign `apt` writes to `/etc`. Nothing fires on
+them — a test asserts that, because noise is how a real deployment gets muted.
 
-```nim
-import argus
+## What it can see
 
-let ev = initEvent(
-  action = aProcessStart,
-  actor = initActor(pid = 4711, ppid = 1240, exe = "/usr/bin/bash",
-                    cmdline = @["bash", "-i"], parentExe = "/usr/sbin/nginx"))
+| Collector | Source | Privilege | Limitation |
+|-----------|--------|-----------|------------|
+| Process | `/proc` polling | read `/proc` | misses processes shorter-lived than the interval |
+| File | inotify (Linux) or directory polling | read the watched paths | inotify watches are not recursive; polling misses churn between scans |
+| Network | `/proc/net/*` + `/proc/*/fd` | unprivileged for your own processes; root to attribute all pids | polling misses short-lived connections |
 
-let alert = initAlert("MY-RULE-001", "Shell from web server", sevHigh, @[ev],
-                      attack = AttackRef(tactic: "execution", technique: "T1059.004"))
-
-let sinks = newSinkGroup(newConsoleSink(), newJsonFileSink("alerts.jsonl"))
-sinks.submit(alert)
-sinks.close()
-```
-
-## Status
-
-Under construction, milestone by milestone. See [`docs/design.md`](docs/design.md)
-for the event schema, collector interface, rule format and the full roadmap.
-
-| # | Milestone | Status |
-|---|-----------|--------|
-| 1 | Scaffold, `Event` model, alert sinks, tests | ✅ done |
-| 2 | Rule engine v1: YAML rules, field matching, ATT&CK | ✅ done |
-| 3 | Process collector (Linux) | ✅ done |
-| 4 | File collector (inotify) | planned |
-| 5 | Network collector | planned |
-| 6 | Stateful correlation window | planned |
-| 7 | CLI, config, starter rule pack, demo | planned |
-
-### Privileges
-
-Run `argus doctor` to see exactly what Argus can and cannot observe on your
-host, and what each collector needs, **before** it collects anything:
-
-```
-$ argus doctor
-process — available
-    privilege: read /proc (required)
-        for: enumerate running processes and read their pid, ppid and uid
-    privilege: read /proc/<pid>/exe (root or CAP_SYS_PTRACE for other users' processes) (optional)
-        for: resolve the real executable path; without it Argus falls back to
-             argv[0], which the process itself controls and can therefore lie about
-```
-
-On a machine with no `/proc` — macOS, for instance — it says so plainly rather
-than collecting nothing quietly:
+`argus doctor` reports this for your actual host. On a machine with no `/proc`
+— macOS, for instance — it says so plainly rather than collecting nothing
+quietly:
 
 ```
 process — unavailable
@@ -128,10 +111,106 @@ process — unavailable
 No collectors can run here. Argus would observe nothing.
 ```
 
-Argus will never ask you to disable host security or to grant privilege beyond
-what its telemetry requires. Command lines and file paths routinely contain
-personal data; the collectors that read them mark those privileges optional and
-say so.
+## Rules
+
+Rules are YAML. See [`rules/`](rules) for the 22-rule starter pack and
+[`docs/design.md`](docs/design.md#4-rule-format) for the full format.
+
+```yaml
+- id: ARG-PROC-001
+  name: Interactive shell spawned by a web server
+  severity: high
+  attack: { tactic: execution, technique: T1059.004 }
+  when: { action: process_start }
+  match:
+    all:
+      - { field: actor.exe,       op: basename_in, values: [sh, bash, dash, zsh] }
+      - { field: actor.parentExe, op: basename_in, values: [nginx, httpd, php-fpm] }
+```
+
+Nineteen operators (`equals`, `in`, `regex`, `glob`, `path_under`,
+`basename_in`, `cidr`, `gt`/`lt`, `exists`, …), `all`/`any`/`not` composition,
+and correlation rules that join a sequence of steps on shared fields inside a
+time window.
+
+Everything checkable is checked **at load time** — unknown field paths,
+unknown operators, regexes that do not compile, `gt` given two values,
+duplicate ids. A detection that silently never fires is worse than one that
+refuses to load:
+
+```
+rules/01-process.yaml: rule ARG-PROC-001: rules[0].match.field:
+  unknown field path 'actor.exee'; see docs/design.md for the field table
+```
+
+## Configuration
+
+Every setting has a defensible default, so `argus run` works with no config at
+all. Copy [`argus.example.yaml`](argus.example.yaml) to `argus.yaml` to
+override; `argus config` shows what is actually in effect and where it came
+from.
+
+## Using it as a library
+
+```nim
+import argus
+
+let rules = loadRuleDir("rules")
+let engine = newEngine(rules)
+let sinks = newSinkGroup(newConsoleSink(), newJsonFileSink("alerts.jsonl"))
+
+for alert in engine.processAll(loadTrace("trace.jsonl")):
+  sinks.submit(alert)
+sinks.close()
+```
+
+## Status
+
+All seven milestones are complete. See [`docs/design.md`](docs/design.md) for
+the event schema, collector interface, rule format and design rationale.
+
+| # | Milestone | Status |
+|---|-----------|--------|
+| 1 | Scaffold, `Event` model, alert sinks | ✅ |
+| 2 | Rule engine: YAML rules, field matching, ATT&CK | ✅ |
+| 3 | Collector interface, event bus, process collector | ✅ |
+| 4 | File collector (inotify + polling) | ✅ |
+| 5 | Network collector with pid correlation | ✅ |
+| 6 | Stateful correlation across a time window | ✅ |
+| 7 | CLI, config, starter rule pack, demo | ✅ |
+
+### Deliberately not built
+
+- **eBPF collection.** Richer and cheaper than polling, and a much larger
+  project. The collector interface is designed so it could be added without the
+  engine noticing.
+- **netlink proc connector.** Would catch processes that polling misses, at the
+  cost of `CAP_NET_ADMIN` and a lot of struct marshalling.
+- **A second platform.** macOS EndpointSecurity and Windows ETW both fit behind
+  the existing collector interface.
+
+### Never
+
+Process injection, tampering, hiding, evasion, or any capability whose purpose
+is to act on another process rather than observe it. Argus reads. That is the
+whole of its authority.
+
+## Testing
+
+721 unit tests, no live host activity in any of them.
+
+- Parsers (`/proc/<pid>/stat`, `/proc/net/tcp`, inotify masks) are pure
+  functions tested against real-shaped input, including the cases that break
+  naive implementations — a process legally named `(evil) thing`, IPv6
+  addresses stored as four little-endian words.
+- Collectors take their tree root as a **parameter**, so the exact production
+  code path runs against a fixture directory. No mocks.
+- Rules are tested by replaying recorded JSONL traces, which is deterministic
+  and provokes nothing on the machine running the suite.
+
+```sh
+nimble test
+```
 
 ## License
 
