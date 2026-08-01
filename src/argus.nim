@@ -12,10 +12,10 @@
 ## rule format.
 
 import ./argus/[types, alert, serialization, sinks,
-                fields, patterns, rule, matcher, ruleload, engine,
+                fields, patterns, rule, matcher, ruleload, engine, correlation,
                 bus, collectors]
 export types, alert, serialization, sinks
-export fields, patterns, rule, matcher, ruleload, engine
+export fields, patterns, rule, matcher, ruleload, engine, correlation
 export bus, collectors
 
 const
