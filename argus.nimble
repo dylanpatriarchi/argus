@@ -10,12 +10,19 @@ bin           = @["argus"]
 installExt    = @["nim"]
 
 requires "nim >= 2.0.0"
+requires "yaml >= 2.1.0"   # rule and config files
+requires "regex >= 0.25.0" # pure-Nim regex: no libpcre to install
 
 const testModules = [
   "tests/test_event.nim",
   "tests/test_alert.nim",
   "tests/test_serialization.nim",
   "tests/test_sinks.nim",
+  "tests/test_patterns.nim",
+  "tests/test_fields.nim",
+  "tests/test_matcher.nim",
+  "tests/test_ruleload.nim",
+  "tests/test_engine.nim",
 ]
 
 task test, "Run the unit test suite":

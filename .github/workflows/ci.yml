@@ -17,6 +17,9 @@ jobs:
           nim-version: "2.2.x"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install dependencies
+        run: nimble install -d -y
+
       - name: Type-check every module
         run: nimble lint
 
