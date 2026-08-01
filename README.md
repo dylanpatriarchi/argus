@@ -97,24 +97,41 @@ for the event schema, collector interface, rule format and the full roadmap.
 | # | Milestone | Status |
 |---|-----------|--------|
 | 1 | Scaffold, `Event` model, alert sinks, tests | ✅ done |
-| 2 | Rule engine v1: YAML rules, field matching, ATT&CK | planned |
-| 3 | Process collector (Linux) | planned |
+| 2 | Rule engine v1: YAML rules, field matching, ATT&CK | ✅ done |
+| 3 | Process collector (Linux) | ✅ done |
 | 4 | File collector (inotify) | planned |
 | 5 | Network collector | planned |
 | 6 | Stateful correlation window | planned |
 | 7 | CLI, config, starter rule pack, demo | planned |
 
-Milestone 1 has **no collectors**: Argus does not yet observe anything. It
-ships the normalized event model, the JSON wire format, and the alert sinks,
-all covered by unit tests.
-
 ### Privileges
 
-None so far — nothing is collected yet. Each collector will document the
-privilege it needs and the degraded fallback available without it, as laid out
-in [`docs/design.md`](docs/design.md#3-collector-interface). Argus will never
-ask you to disable host security or to grant privilege beyond what its
-telemetry requires.
+Run `argus doctor` to see exactly what Argus can and cannot observe on your
+host, and what each collector needs, **before** it collects anything:
+
+```
+$ argus doctor
+process — available
+    privilege: read /proc (required)
+        for: enumerate running processes and read their pid, ppid and uid
+    privilege: read /proc/<pid>/exe (root or CAP_SYS_PTRACE for other users' processes) (optional)
+        for: resolve the real executable path; without it Argus falls back to
+             argv[0], which the process itself controls and can therefore lie about
+```
+
+On a machine with no `/proc` — macOS, for instance — it says so plainly rather
+than collecting nothing quietly:
+
+```
+process — unavailable
+    reason: no /proc on this system; the process collector needs a Linux-style procfs
+No collectors can run here. Argus would observe nothing.
+```
+
+Argus will never ask you to disable host security or to grant privilege beyond
+what its telemetry requires. Command lines and file paths routinely contain
+personal data; the collectors that read them mark those privileges optional and
+say so.
 
 ## License
 

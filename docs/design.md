@@ -153,8 +153,6 @@ One abstract base, so a new event source or a new OS never touches the engine.
 
 ```nim
 type
-  EmitProc* = proc (ev: Event) {.gcsafe.}
-
   Privilege* = object
     what*: string   ## e.g. "CAP_NET_ADMIN", "read access to /proc/*/cmdline"
     why*: string    ## the telemetry it buys
@@ -164,9 +162,9 @@ type
     name*: string
     running*: bool
 
-method start*(c: Collector, emit: EmitProc) {.base, gcsafe.}
-  ## Begin collecting. Must not block; long-running readers own a thread
-  ## or an async task and call `emit` per normalized event.
+method start*(c: Collector, b: EventBus) {.base, gcsafe.}
+  ## Begin collecting, publishing normalized events onto the bus. Must not
+  ## block; a long-running reader owns a thread and returns once spawned.
 
 method stop*(c: Collector) {.base, gcsafe.}
   ## Stop and release resources. Idempotent.
@@ -178,19 +176,42 @@ method privileges*(c: Collector): seq[Privilege] {.base, gcsafe.}
 method available*(c: Collector): bool {.base, gcsafe.}
   ## Whether this collector can run here at all (right OS, kernel feature
   ## present, permission held). Drives fallback selection.
+
+method unavailableReason*(c: Collector): string {.base, gcsafe.}
+  ## Why not, in words a user can act on.
 ```
+
+> **Changed from the original proposal.** `start` takes the `EventBus` rather
+> than an `emit` closure. A closure captures a GC'd environment, which cannot
+> cross a thread boundary in Nim; the bus can, and it is the thing that
+> actually provides backpressure. `unavailableReason` was added so
+> `argus doctor` can explain a gap instead of just reporting one.
 
 Planned implementations and their cost:
 
-| Collector | Primary source | Privilege | Fallback |
-|-----------|----------------|-----------|----------|
-| Process | netlink proc connector | `CAP_NET_ADMIN` (or root) | `/proc` polling, unprivileged, misses short-lived processes |
-| File | inotify on configured paths | read access to watched paths | periodic stat/hash sweep |
-| Network | `/proc/net/{tcp,udp,tcp6,udp6}` + `/proc/*/fd` for pid correlation | unprivileged for own processes; root to attribute all pids | connection table diffing at a lower rate |
+| Collector | Source | Privilege | Limitation |
+|-----------|--------|-----------|------------|
+| Process | `/proc` polling (**shipped**) | read `/proc` | misses processes shorter-lived than the poll interval |
+| Process | netlink proc connector (*future*) | `CAP_NET_ADMIN` or root | none, but far more code |
+| File | inotify on configured paths | read access to watched paths | watches are not recursive by default |
+| Network | `/proc/net/{tcp,udp,tcp6,udp6}` + `/proc/*/fd` | unprivileged for own processes; root to attribute all pids | polling misses short-lived connections |
 
-Every collector must offer a CPU-cheap polling path, so Argus is runnable on a
+Every collector offers a CPU-cheap polling path, so Argus is runnable on a
 laptop without root, honestly reporting what it cannot see rather than
-demanding privilege it does not need.
+demanding privilege it does not need. `argus doctor` prints exactly that
+report before anything is collected.
+
+### 3.1 The event bus
+
+Collectors push onto a bounded, lock-protected queue; the engine drains it.
+
+A collector reading kernel telemetry must never wait on a rule evaluation, so
+the queue never blocks a producer. When detection falls behind, the honest
+options are to drop events or to grow without limit until the process is
+killed — and a monitor that OOMs the host it was watching has done more harm
+than the events it missed. So the queue has a ceiling, drops past it, and
+**counts every drop** so the loss is reported rather than hidden. Silent loss
+is the one outcome that is not acceptable.
 
 ---
 
