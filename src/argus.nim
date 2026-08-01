@@ -12,9 +12,11 @@
 ## rule format.
 
 import ./argus/[types, alert, serialization, sinks,
-                fields, patterns, rule, matcher, ruleload, engine]
+                fields, patterns, rule, matcher, ruleload, engine,
+                bus, collectors]
 export types, alert, serialization, sinks
 export fields, patterns, rule, matcher, ruleload, engine
+export bus, collectors
 
 const
   ArgusVersion* = "0.1.0"
@@ -71,9 +73,29 @@ usage:
   argus check-trace FILE      validate a recorded JSONL event trace and summarize it
   argus rules PATH            load a rule file or directory and list what it contains
   argus replay TRACE RULES    run a recorded trace through a rule pack
+  argus doctor                report which collectors can run here, and what they need
 
-Collectors arrive in later milestones; see docs/design.md.
+See docs/design.md for the event schema, collector interface and rule format.
 """
+
+  proc allCollectors(): CollectorSet =
+    newCollectorSet(newProcessCollector())
+
+  proc cmdDoctor() =
+    ## Report what Argus can and cannot see on this host, before collecting
+    ## anything. Being honest about missing coverage matters more than looking
+    ## capable.
+    echo "argus ", ArgusVersion, " — collector report for ", defaultHost()
+    echo ""
+    echo allCollectors().privilegeReport()
+    echo ""
+    let usable = allCollectors().availableCollectors()
+    if usable.len == 0:
+      echo "No collectors can run here. Argus would observe nothing."
+    else:
+      echo $usable.len, " collector(s) can run here:"
+      for c in usable:
+        echo "  ", c.describe()
 
   proc cmdRules(path: string) =
     var rules: RuleSet
@@ -165,6 +187,8 @@ Collectors arrive in later milestones; see docs/design.md.
       stderr.write "replay needs a trace file and a rule file or directory\n"
       quit 2
     cmdReplay(args[1], args[2])
+  of "doctor":
+    cmdDoctor()
   of "help", "--help", "-h":
     printUsage()
   else:
